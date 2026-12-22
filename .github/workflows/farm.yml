@@ -1,0 +1,55 @@
+name: evolution-farm
+
+# Open research workload: sharded neuroevolution hyperparameter sweep.
+# Public repo, standard runners, no secrets, modest schedule (2 runs/day).
+
+on:
+  schedule:
+    - cron: "17 4,16 * * *"
+  workflow_dispatch:
+    inputs:
+      generations:
+        description: "Generations per shard"
+        required: false
+        default: "30000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evolution-farm
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run evolution shard
+        run: python3 workload.py --shard ${{ matrix.shard }} --generations ${{ inputs.generations || 30000 }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: results/shard-${{ matrix.shard }}.json
+          retention-days: 14
+
+  aggregate:
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+          merge-multiple: true
+      - name: Aggregate shard results
+        run: python3 aggregate.py "results/shard-*.json" | tee -a "$GITHUB_STEP_SUMMARY"
